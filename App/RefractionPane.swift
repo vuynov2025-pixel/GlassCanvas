@@ -18,64 +18,52 @@ final class LensBaker {
     private var cache: [String: UIImage] = [:]
     private let lock = NSLock()
 
-    func lens(for image: UIImage, size: CGSize, radius: CGFloat, refraction: Double, softness: Double) -> UIImage? {
-        guard size.width > 4, size.height > 4, let cg = image.cgImage else { return nil }
-
-        let key = "\(ObjectIdentifier(image).hashValue)-\(Int(size.width))x\(Int(size.height))-\(Int(radius))-\(Int(refraction * 100))-\(Int(softness * 100))"
+    /// Warps the *already cropped slice* so the result is small and fast.
+    /// `slice` must be the photo cut to the panel rectangle at display scale.
+    func lens(slice cgImage: CGImage, index: CGFloat, refraction: Double, softness: Double) -> UIImage? {
+        let key = "\(index)-\(Int(refraction * 100))-\(Int(softness * 100))"
         lock.lock()
         if let hit = cache[key] { lock.unlock(); return hit }
         lock.unlock()
 
-        let ci = CIImage(cgImage: cg)
+        let ci = CIImage(cgImage: cgImage)
+        let extent = ci.extent
 
-        // 1. The lens: pinch toward the centre, strongest near the rim.
         let pinch = CIFilter.pinchDistortion()
         pinch.inputImage = ci
-        pinch.center = CGPoint(x: ci.extent.midX, y: ci.extent.midY)
-        pinch.radius = Float(min(ci.extent.width, ci.extent.height) * 0.62)
-        pinch.scale = Float(max(0, refraction) * 0.9)
+        pinch.center = CGPoint(x: extent.midX, y: extent.midY)
+        pinch.radius = Float(min(extent.width, extent.height) * 0.62)
+        pinch.scale = Float(max(0, refraction) * 0.95)
         guard let distorted = pinch.outputImage else { return nil }
 
-        // 2. A slight overall magnification so the rim never reveals the edge.
-        let zoom = distorted.transformed(by: CGAffineTransform(scaleX: 1.06, y: 1.06))
-        let cropped = zoom.cropped(to: ci.extent)
+        var result = distorted
+            .transformed(by: CGAffineTransform(scaleX: 1.05, y: 1.05))
+            .cropped(to: extent)
 
-        // 3. Optional softness — applied to the whole slice but kept small, so
-        //    the middle still reads as sharp glass, not as a frosted blur.
-        var result = cropped
         if softness > 0.01 {
             let blur = CIFilter.gaussianBlur()
-            blur.inputImage = cropped
+            blur.inputImage = result
             blur.radius = Float(min(softness, 1) * 3.2)
             if let blurred = blur.outputImage {
-                result = blurred.cropped(to: ci.extent)
+                result = blurred.cropped(to: extent)
             }
         }
 
-        // 4. Glass tint + specular boost for the "thick glass" look.
-        let overlay = CIFilter.colorControls()
-        overlay.inputImage = result
-        overlay.saturation = 1.08
-        overlay.brightness = 0.012
-        overlay.contrast = 1.04
-        guard let tinted = overlay.outputImage,
-              let out = context.createCGImage(tinted, from: ci.extent) else { return nil }
-
-        let ui = UIImage(cgImage: out, scale: image.scale, orientation: image.imageOrientation)
+        guard let out = context.createCGImage(result, from: extent) else { return nil }
+        let ui = UIImage(cgImage: out, scale: 1, orientation: .up)
 
         lock.lock()
-        if cache.count > 48 { cache.removeAll() }
+        if cache.count > 60 { cache.removeAll() }
         cache[key] = ui
         lock.unlock()
         return ui
     }
 }
-
 // MARK: - Refraction pane
 
-/// Shows the pre-baked lens slice of the background that belongs under the
-/// panel. Because the warp is baked, it is identical on signed and unsigned
-/// builds and needs no Metal runtime.
+/// Shows the lens slice of the photo that belongs under the panel.
+/// The slice is cropped first (small image), then warped with Core Image, so
+/// the work is cheap enough to keep up with dragging and resizing.
 struct RefractionPane: View {
     var image: UIImage
     var canvasSize: CGSize
@@ -87,45 +75,105 @@ struct RefractionPane: View {
     var softness: Double
 
     @State private var baked: UIImage?
+    @State private var sourceSlice: UIImage?
 
     var body: some View {
-        Group {
+        ZStack {
             if let baked {
                 Image(uiImage: baked)
                     .resizable()
-                    .scaledToFill()
                     .frame(width: width, height: height)
-            } else {
-                // First frame: the plain slice, so nothing flickers.
-                Color.clear
+            } else if let sourceSlice {
+                Image(uiImage: sourceSlice)
+                    .resizable()
                     .frame(width: width, height: height)
-                    .overlay {
-                        Image(uiImage: image)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: canvasSize.width, height: canvasSize.height)
-                            .offset(x: -(panelCenter.x - width / 2), y: -(panelCenter.y - height / 2))
-                            .frame(width: width, height: height, alignment: .topLeading)
-                    }
             }
+
+            // Always-on glass edge so the panel never looks empty while the
+            // lens is being rendered.
+            GlassChrome(radius: radius, tint: .clear, edgeGlow: 0.8 + refraction)
         }
-        .clipped()
+        .frame(width: width, height: height)
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-        .task(id: "\(width)-\(height)-\(refraction)-\(softness)") {
-            let target = CGSize(width: width, height: height)
+        .task(id: sliceKey) {
+            let slice = await Task.detached(priority: .userInitiated) {
+                RefractionPane.crop(image: image, canvas: canvasSize, center: panelCenter, size: CGSize(width: width, height: height))
+            }.value
+            sourceSlice = slice
+            guard let slice, let cg = slice.cgImage else { return }
+            let refr = refraction
+            let soft = softness
+            let index = Self.sliceHash(width: width, height: height, center: panelCenter)
             baked = await Task.detached(priority: .userInitiated) {
-                LensBaker.shared.lens(
-                    for: image,
-                    size: target,
-                    radius: radius,
-                    refraction: refraction,
-                    softness: softness
-                )
+                LensBaker.shared.lens(slice: cg, index: index, refraction: refr, softness: soft)
             }.value
         }
     }
-}
 
+    private var sliceKey: String {
+        "\(Int(width))-\(Int(height))-\(Int(panelCenter.x))-\(Int(panelCenter.y))-\(Int(refraction * 100))-\(Int(softness * 100))"
+    }
+
+    private static func sliceHash(width: CGFloat, height: CGFloat, center: CGPoint) -> CGFloat {
+        CGFloat(Int(width) &* 31 &+ Int(height) &* 17 &+ Int(center.x) &* 7 &+ Int(center.y))
+    }
+
+    static func crop(image: UIImage, canvas: CGSize, center: CGPoint, size: CGSize) -> UIImage? {
+        guard canvas.width > 1, canvas.height > 1, size.width > 1, size.height > 1,
+              let cg = image.cgImage else { return nil }
+
+        // The photo is drawn scaledToFill over the canvas: match that framing.
+        let imageAspect = CGFloat(cg.width) / CGFloat(cg.height)
+        let canvasAspect = canvas.width / canvas.height
+        var drawSize = canvas
+        if imageAspect > canvasAspect {
+            drawSize.height = canvas.height
+            drawSize.width = canvas.height * imageAspect
+        } else {
+            drawSize.width = canvas.width
+            drawSize.height = canvas.width / imageAspect
+        }
+        let drawOrigin = CGPoint(
+            x: (canvas.width - drawSize.width) / 2,
+            y: (canvas.height - drawSize.height) / 2
+        )
+
+        let rectInView = CGRect(
+            x: center.x - size.width / 2,
+            y: center.y - size.height / 2,
+            width: size.width,
+            height: size.height
+        )
+        let rectInImage = CGRect(
+            x: (rectInView.minX - drawOrigin.x) / drawSize.width,
+            y: (rectInView.minY - drawOrigin.y) / drawSize.height,
+            width: rectInView.width / drawSize.width,
+            height: rectInView.height / drawSize.height
+        )
+
+        let pixelWidth = CGFloat(cg.width) * rectInImage.width
+        let pixelHeight = CGFloat(cg.height) * rectInImage.height
+        guard pixelWidth > 1, pixelHeight > 1 else { return nil }
+
+        // Render just that region at the panel's display resolution.
+        let renderScale = UIScreen.main.scale
+        let targetW = max(8, Int(size.width * renderScale))
+        let targetH = max(8, Int(size.height * renderScale))
+
+        UIGraphicsBeginImageContextWithOptions(CGSize(width: targetW, height: targetH), false, 1)
+        defer { UIGraphicsEndImageContext() }
+        guard let ctx = UIGraphicsGetCurrentContext() else { return nil }
+
+        let srcX = rectInImage.minX * CGFloat(cg.width)
+        let srcY = rectInImage.minY * CGFloat(cg.height)
+        let srcW = pixelWidth
+        let srcH = pixelHeight
+        guard let cropped = cg.cropping(to: CGRect(x: srcX, y: srcY, width: srcW, height: srcH)) else { return nil }
+        ctx.interpolationQuality = .high
+        ctx.draw(cropped, in: CGRect(x: 0, y: 0, width: targetW, height: targetH))
+        return UIGraphicsGetImageFromCurrentImageContext()
+    }
+}
 // MARK: - Glass chrome on top
 
 struct GlassChrome: View {
