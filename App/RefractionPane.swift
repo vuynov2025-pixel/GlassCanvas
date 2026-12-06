@@ -108,14 +108,14 @@ struct RefractionPane: View {
             guard let slice, let cg = slice.cgImage else { return }
             let refr = refraction
             let soft = softness
-            let index = CGFloat(sliceKey.hashValue)
+            let index = CGFloat(String(describing: sliceKey.hashValue).hashValue)
             baked = await Task.detached(priority: .userInitiated) {
                 LensBaker.shared.lens(slice: cg, index: index, refraction: refr, softness: soft)
             }.value
         }
     }
 
-    struct SliceKey: Equatable {
+    struct SliceKey: Hashable {
         let w: Int
         let h: Int
         let x: Int
