@@ -451,6 +451,7 @@ struct PanelInspector: View {
             }
         }
     }
+}
 
 // MARK: - Helpers
 
