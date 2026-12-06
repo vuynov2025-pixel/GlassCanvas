@@ -299,7 +299,6 @@ struct GlassPanelView: View {
                 softness: panel.softness
             )
             .overlay { GlassChrome(radius: radius, tint: tintColor, edgeGlow: 0.6 + panel.refraction) }
-            .compositingGroup()
             .allowsHitTesting(false)
         } else {
             // No photo: fall back to the system glass material.

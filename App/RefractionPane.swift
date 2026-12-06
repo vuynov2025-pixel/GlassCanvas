@@ -1,11 +1,12 @@
 import SwiftUI
 import UIKit
 
-// MARK: - Refraction pane (a real lens, not a blur)
+// MARK: - Refraction pane
 
-/// Shows the slice of the background photo that sits under the panel and bends
-/// it with a Metal shader. Refraction strength and edge softness are separate
-/// controls, so the glass can be sharp in the middle and soft at the rim.
+/// Renders the slice of the background photo that sits under the panel and
+/// bends it with the Metal `refract` shader. Refraction and edge softness are
+/// independent, and `zoom` pushes the sample window slightly outward so the
+/// lens never samples thin air at the border.
 struct RefractionPane: View {
     var image: UIImage
     var canvasSize: CGSize
@@ -34,13 +35,13 @@ struct RefractionPane: View {
                     .float(Float(refraction)),
                     .float(Float(softness))
                 ),
-                maxSampleOffset: CGSize(width: 44, height: 44)
+                maxSampleOffset: CGSize(width: 60, height: 60)
             )
             .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
     }
 }
 
-// MARK: - Glass chrome drawn on top of the lens
+// MARK: - Glass chrome
 
 struct GlassChrome: View {
     var radius: CGFloat
@@ -50,22 +51,18 @@ struct GlassChrome: View {
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(tint.opacity(0.18))
+                .fill(tint.opacity(0.16))
 
             RoundedRectangle(cornerRadius: radius, style: .continuous)
                 .fill(
                     LinearGradient(
-                        colors: [.white.opacity(0.35 * edgeGlow), .clear, .white.opacity(0.06)],
+                        colors: [.white.opacity(0.30 * edgeGlow), .clear, .white.opacity(0.05)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
                 )
                 .mask {
-                    LinearGradient(
-                        colors: [.white, .clear],
-                        startPoint: .top,
-                        endPoint: .center
-                    )
+                    LinearGradient(colors: [.white, .clear], startPoint: .top, endPoint: .center)
                 }
 
             RoundedRectangle(cornerRadius: radius, style: .continuous)
