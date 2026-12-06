@@ -1,0 +1,65 @@
+﻿name: Build IPA
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -n 1)"
+          xcodebuild -version
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        run: |
+          xcodegen generate
+          ls -la
+      - name: Build archive
+        run: |
+          set -euxo pipefail
+          mkdir -p build
+          xcodebuild \
+            -project GlassCanvas.xcodeproj \
+            -scheme GlassCanvas \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -archivePath "$PWD/build/GlassCanvas.xcarchive" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            DEVELOPMENT_TEAM="" \
+            ONLY_ACTIVE_ARCH=NO \
+            archive 2>&1 | tee build/xcodebuild.log
+          test -d "$PWD/build/GlassCanvas.xcarchive" || (echo "ARCHIVE NOT FOUND"; tail -300 build/xcodebuild.log; exit 1)
+      - name: Package ipa
+        run: |
+          set -euxo pipefail
+          APP_PATH="build/GlassCanvas.xcarchive/Products/Applications/GlassCanvas.app"
+          test -d "$APP_PATH" || (find build -name "*.app" -maxdepth 6 -print; exit 1)
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/
+          (cd build && zip -qry GlassCanvas-unsigned.ipa Payload)
+          ls -la build/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GlassCanvas-ipa
+          path: build/GlassCanvas-unsigned.ipa
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: xcodebuild-log
+          path: build/xcodebuild.log
+          if-no-files-found: ignore
+
