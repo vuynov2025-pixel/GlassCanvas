@@ -295,9 +295,10 @@ struct GlassPanelView: View {
                 width: width,
                 height: height,
                 radius: radius,
-                strength: 0.35 + panel.tintAmount * 0.25
+                refraction: panel.refraction,
+                softness: panel.softness
             )
-            .overlay { GlassChrome(radius: radius, tint: tintColor) }
+            .overlay { GlassChrome(radius: radius, tint: tintColor, edgeGlow: 0.6 + panel.refraction) }
             .compositingGroup()
             .allowsHitTesting(false)
         } else {
@@ -405,9 +406,9 @@ struct PanelInspector: View {
         NavigationStack {
             Form {
                 Section("Размер и форма") {
-                    slider("Ширина", value: $panel.width, range: 0.15...0.95)
-                    slider("Высота", value: $panel.height, range: 0.06...0.8)
-                    slider("Скругление", value: $panel.corner, range: 0...1)
+                    ValueRow(title: "Ширина", value: $panel.width, range: 0.15...0.95)
+                    ValueRow(title: "Высота", value: $panel.height, range: 0.06...0.8)
+                    ValueRow(title: "Скругление", value: $panel.corner, range: 0...1)
 
                     Picker("Форма", selection: $panel.shape) {
                         ForEach(PanelShape.allCases, id: \.self) { shape in
@@ -417,19 +418,20 @@ struct PanelInspector: View {
                 }
 
                 Section("Положение") {
-                    slider("По горизонтали", value: $panel.x, range: 0.05...0.95)
-                    slider("По вертикали", value: $panel.y, range: 0.05...0.95)
+                    ValueRow(title: "По горизонтали", value: $panel.x, range: 0.05...0.95)
+                    ValueRow(title: "По вертикали", value: $panel.y, range: 0.05...0.95)
                 }
 
                 Section("Стекло") {
-                    slider("Сила преломления", value: $panel.tintAmount, range: 0...1)
-                    slider("Оттенок", value: $panel.tintHue, range: 0...1)
+                    ValueRow(title: "Сила преломления", value: $panel.refraction, range: 0...1.5)
+                    ValueRow(title: "Сила блюра", value: $panel.softness, range: 0...1)
+                    ValueRow(title: "Оттенок", value: $panel.tintHue, range: 0...1)
                 }
 
                 Section("Подпись") {
                     Toggle("Показывать текст", isOn: $panel.showLabel)
                     TextField("Текст", text: $panel.label)
-                    slider("Размер текста", value: $panel.fontSize, range: 9...34)
+                    ValueRow(title: "Размер текста", value: $panel.fontSize, range: 9...34, step: 1, format: "%.0f")
                 }
 
                 Section {
@@ -449,20 +451,6 @@ struct PanelInspector: View {
             }
         }
     }
-
-    private func slider(_ title: String, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(title)
-                Spacer()
-                Text(String(format: "%.2f", value.wrappedValue))
-                    .foregroundStyle(.secondary)
-                    .font(.system(size: 12, design: .monospaced))
-            }
-            Slider(value: value, in: range)
-        }
-    }
-}
 
 // MARK: - Helpers
 

@@ -11,8 +11,8 @@ struct GlassPanel: Identifiable, Codable, Equatable {
     var width: Double = 0.68
     var height: Double = 0.24
     var corner: Double = 0.5
-    var opacity: Double = 0.16
-    var blur: Double = 1.0
+    var refraction: Double = 0.55
+    var softness: Double = 0.25
     var interactive: Bool = true
     var label: String = "Verity Glass"
     var fontSize: Double = 15
