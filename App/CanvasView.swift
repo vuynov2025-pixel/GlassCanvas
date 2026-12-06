@@ -289,11 +289,8 @@ struct GlassPanelView: View {
 
     @ViewBuilder
     private var glassContent: some View {
-        // Real system Liquid Glass. No hand-made fake: on iOS 26 the panel is
-        // an actual glass material that refracts what is behind it.
-        RoundedRectangle(cornerRadius: radius, style: .continuous)
-            .fill(.clear)
-            .modifier(RealGlass(panel: panel, radius: radius, tint: tintColor))
+        // Real system Liquid Glass with a selectable variant.
+        StyledGlass(panel: panel, radius: radius, tint: tintColor)
             .overlay {
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .strokeBorder(
@@ -304,6 +301,16 @@ struct GlassPanelView: View {
                         ),
                         lineWidth: 0.9
                     )
+            }
+            .overlay {
+                if panel.style == .neon {
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .strokeBorder(
+                            Color(hue: panel.tintHue, saturation: 0.9, brightness: 1).opacity(0.85),
+                            lineWidth: 1.6
+                        )
+                        .shadow(color: Color(hue: panel.tintHue, saturation: 0.9, brightness: 1).opacity(0.8), radius: 10)
+                }
             }
             .allowsHitTesting(false)
     }
@@ -378,30 +385,118 @@ struct GlassPanelView: View {
 
 // MARK: - System glass fallback
 
-struct RealGlass: ViewModifier {
+struct StyledGlass: View {
     let panel: GlassPanel
     let radius: CGFloat
     let tint: Color
 
-    func body(content: Content) -> some View {
+    var body: some View {
+        ZStack {
+            baseShape
+        }
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+    }
+
+    @ViewBuilder
+    private var baseShape: some View {
         if #available(iOS 26.0, *) {
-            content.glassEffect(
-                panel.interactive
-                    ? Glass.regular.tint(tint).interactive(true)
-                    : Glass.regular.tint(tint),
-                in: .rect(cornerRadius: radius)
-            )
+            systemGlass
         } else {
-            content
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+            legacyGlass
+        }
+    }
+
+    @available(iOS 26.0, *)
+    @ViewBuilder
+    private var systemGlass: some View {
+        switch panel.style {
+        case .regular:
+            shapeGlass(glass: .regular.tint(tint))
+        case .clear:
+            shapeGlass(glass: .clear.tint(tint))
+        case .frosted:
+            shapeGlass(glass: .regular.tint(.white.opacity(0.35)))
+                .overlay { ShapeFill(radius: radius, color: .white.opacity(0.22)) }
+        case .tinted:
+            shapeGlass(glass: .regular.tint(tintedColor))
+        case .chrome:
+            shapeGlass(glass: .regular.tint(.gray.opacity(0.25)))
                 .overlay {
                     RoundedRectangle(cornerRadius: radius, style: .continuous)
-                        .fill(tint.opacity(0.5))
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    .white.opacity(0.55),
+                                    .clear,
+                                    .black.opacity(0.28),
+                                    .white.opacity(0.35)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .blendMode(.overlay)
                 }
+        case .smoke:
+            shapeGlass(glass: .regular.tint(.black.opacity(0.45)))
+                .overlay { ShapeFill(radius: radius, color: .black.opacity(0.28)) }
+        case .milk:
+            shapeGlass(glass: .regular.tint(.white.opacity(0.5)))
+                .overlay { ShapeFill(radius: radius, color: .white.opacity(0.32)) }
+        case .neon:
+            shapeGlass(glass: .regular.tint(neonColor))
+                .overlay { ShapeFill(radius: radius, color: neonColor.opacity(0.22)) }
         }
+    }
+
+    @available(iOS 26.0, *)
+    private func shapeGlass(glass: Glass) -> some View {
+        RoundedRectangle(cornerRadius: radius, style: .continuous)
+            .fill(.clear)
+            .glassEffect(panel.interactive ? glass.interactive(true) : glass,
+                         in: .rect(cornerRadius: radius))
+    }
+
+    private var legacyGlass: some View {
+        RoundedRectangle(cornerRadius: radius, style: .continuous)
+            .fill(.clear)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .overlay { ShapeFill(radius: radius, color: overlayTint) }
+    }
+
+    private var overlayTint: Color {
+        switch panel.style {
+        case .regular: return tint
+        case .clear: return .clear
+        case .frosted, .milk: return .white.opacity(0.35)
+        case .tinted: return tintedColor
+        case .chrome: return .gray.opacity(0.25)
+        case .smoke: return .black.opacity(0.4)
+        case .neon: return neonColor.opacity(0.25)
+        }
+    }
+
+    private var tintedColor: Color {
+        guard panel.tintAmount > 0.01 else { return .clear }
+        return Color(hue: panel.tintHue, saturation: 0.7, brightness: 1)
+            .opacity(0.25 + panel.tintAmount * 0.35)
+    }
+
+    private var neonColor: Color {
+        Color(hue: panel.tintHue, saturation: 0.9, brightness: 1)
     }
 }
 
+struct ShapeFill: View {
+    let radius: CGFloat
+    let color: Color
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: radius, style: .continuous)
+            .fill(color)
+            .allowsHitTesting(false)
+    }
+}
 // MARK: - Inspector
 
 struct PanelInspector: View {
@@ -429,10 +524,25 @@ struct PanelInspector: View {
                     ValueRow(title: "По вертикали", value: $panel.y, range: 0.05...0.95)
                 }
 
-                Section("Стекло") {
-                    ValueRow(title: "Сила преломления", value: $panel.refraction, range: 0...1.5)
-                    ValueRow(title: "Сила блюра", value: $panel.softness, range: 0...1)
+                Section("Вид стекла") {
+                    Picker("Вид", selection: $panel.style) {
+                        ForEach(PanelStyle.allCases) { style in
+                            Text(style.title).tag(style)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+
+                    Text(panel.style.subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    Toggle("Реагирует на касание", isOn: $panel.interactive)
+                }
+
+                Section("Оттенок") {
                     ValueRow(title: "Оттенок", value: $panel.tintHue, range: 0...1)
+                    ValueRow(title: "Насыщенность", value: $panel.tintAmount, range: 0...1)
                 }
 
                 Section("Подпись") {

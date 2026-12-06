@@ -20,6 +20,40 @@ struct GlassPanel: Identifiable, Codable, Equatable {
     var shape: PanelShape = .rounded
     var tintHue: Double = 0.55
     var tintAmount: Double = 0.0
+    var style: PanelStyle = .regular
+}
+
+/// Variants of the panel surface.
+enum PanelStyle: String, Codable, CaseIterable, Identifiable {
+    case regular, clear, frosted, tinted, chrome, smoke, milk, neon
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .regular: return "Liquid Glass"
+        case .clear: return "Прозрачное"
+        case .frosted: return "Матовое (frosted)"
+        case .tinted: return "Тонированное"
+        case .chrome: return "Хром"
+        case .smoke: return "Дымчатое"
+        case .milk: return "Молочное"
+        case .neon: return "Неон"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .regular: return "Системное стекло Apple"
+        case .clear: return "Почти без матовости, чистое преломление"
+        case .frosted: return "Сильная матовость, как ultraThinMaterial"
+        case .tinted: return "Стекло с цветным оттенком"
+        case .chrome: return "Металлический блеск"
+        case .smoke: return "Тёмное дымчатое"
+        case .milk: return "Плотное белое"
+        case .neon: return "Светящаяся кромка"
+        }
+    }
 }
 
 enum PanelShape: String, Codable, CaseIterable {
