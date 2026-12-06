@@ -111,7 +111,7 @@ struct RefractionPane: View {
         }
         .clipped()
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-        .task(id: "\(width)-\(height)-\(refraction)-\(softness)">
+        .task(id: "\(width)-\(height)-\(refraction)-\(softness)") {
             let target = CGSize(width: width, height: height)
             baked = await Task.detached(priority: .userInitiated) {
                 LensBaker.shared.lens(
