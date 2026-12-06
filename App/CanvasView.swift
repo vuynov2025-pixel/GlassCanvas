@@ -1,4 +1,6 @@
 import SwiftUI
+import PhotosUI
+import UIKit
 
 // MARK: - Canvas
 
@@ -6,33 +8,49 @@ struct CanvasView: View {
     @ObservedObject var store: CanvasStore
     @State private var showInspector = false
     @State private var toast: String?
+    @State private var picker: PhotosPickerItem?
 
     var body: some View {
         ZStack {
             backgroundLayer
             panelsLayer
-            overlayControls
+            floatingColumn
         }
-        .ignoresSafeArea(edges: .bottom)
+        .overlay(alignment: .top) {
+            topTitle
+        }
+        .overlay(alignment: .top) {
+            if let toast {
+                toastView(toast)
+            }
+        }
         .sheet(isPresented: $showInspector) {
             if let id = store.selectedPanel, let binding = store.binding(for: id) {
                 PanelInspector(panel: binding, store: store, onClose: { showInspector = false })
                     .presentationDetents([.medium, .large])
             }
         }
-        .overlay(alignment: .top) {
-            if let toast {
-                Text(toast)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(Capsule().fill(.black.opacity(0.55)))
-                    .padding(.top, 8)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+        .photosPicker(isPresented: Binding(
+            get: { pickerPresented },
+            set: { if !$0 { pickerPresented = false } }
+        ), selection: $picker)
+        .onChange(of: picker) { item in
+            guard let item else { return }
+            Task {
+                if let data = try? await item.loadTransferable(type: Data.self),
+                   let image = UIImage(data: data) {
+                    await MainActor.run {
+                        store.setBackground(image)
+                        Haptics.success()
+                        flash("Фон обновлён")
+                    }
+                }
+                await MainActor.run { picker = nil }
             }
         }
     }
+
+    @State private var pickerPresented = false
 
     // MARK: Background
 
@@ -59,7 +77,7 @@ struct CanvasView: View {
                         Image(systemName: "photo.on.rectangle.angled")
                             .font(.system(size: 34))
                             .foregroundStyle(.white.opacity(0.5))
-                        Text("Выберите фото в настройках")
+                        Text("Добавьте фото кнопкой внизу слева")
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(.white.opacity(0.55))
                     }
@@ -83,7 +101,6 @@ struct CanvasView: View {
                         panel: panel,
                         canvas: geo.size,
                         selected: store.selectedPanel == panel.id,
-                        editMode: store.editMode,
                         snap: store.snapToCenter
                     ) { updated in
                         if let binding = store.binding(for: panel.id) {
@@ -100,91 +117,106 @@ struct CanvasView: View {
         }
     }
 
-    // MARK: Controls
+    // MARK: Title
 
-    private var overlayControls: some View {
-        VStack {
-            HStack {
-                Text("Glass Canvas")
-                    .font(.system(size: 20, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.5), radius: 6)
-
-                Spacer()
-
-                Button {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                        store.editMode.toggle()
-                    }
-                    Haptics.soft()
-                    toast = store.editMode ? "Режим редактирования" : "Режим просмотра"
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
-                        withAnimation { toast = nil }
-                    }
-                } label: {
-                    Image(systemName: store.editMode ? "checkmark.circle.fill" : "slider.horizontal.3")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 42, height: 42)
-                        .glassCircle()
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 18)
-            .padding(.top, 6)
-
+    private var topTitle: some View {
+        HStack {
+            Text("Glass Canvas")
+                .font(.system(size: 20, weight: .bold, design: .rounded))
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.55), radius: 8)
             Spacer()
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 6)
+    }
 
-            HStack(spacing: 12) {
-                Button {
+    // MARK: Floating column (middle left)
+
+    private var floatingColumn: some View {
+        GeometryReader { geo in
+            VStack(spacing: 10) {
+                columnButton(icon: "plus", tint: .white) {
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) {
                         store.addPanel()
                     }
                     Haptics.tap()
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "plus")
-                            .font(.system(size: 14, weight: .bold))
-                        Text("Стекло")
-                            .font(.system(size: 14, weight: .semibold))
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 22)
-                    .padding(.vertical, 13)
-                    .glassCapsule()
+                    flash("Новая панель")
                 }
-                .buttonStyle(.plain)
+
+                columnButton(icon: "photo.fill", tint: .cyan) {
+                    Haptics.soft()
+                    pickerPresented = true
+                }
 
                 if let id = store.selectedPanel {
-                    Button {
+                    columnButton(icon: "slider.horizontal.3", tint: .mint) {
+                        Haptics.soft()
                         showInspector = true
-                    } label: {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 46, height: 46)
-                            .glassCircle()
                     }
-                    .buttonStyle(.plain)
-                    .transition(.scale.combined(with: .opacity))
-
-                    Button {
+                    columnButton(icon: "square.on.square", tint: .purple) {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                            store.duplicate(id)
+                        }
+                        Haptics.soft()
+                        flash("Дублировано")
+                    }
+                    columnButton(icon: "trash", tint: .red) {
                         withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
                             store.remove(id)
                         }
                         Haptics.warning()
-                    } label: {
-                        Image(systemName: "trash")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.red.opacity(0.9))
-                            .frame(width: 46, height: 46)
-                            .glassCircle(tint: .red.opacity(0.25))
+                        flash("Удалено")
                     }
-                    .buttonStyle(.plain)
-                    .transition(.scale.combined(with: .opacity))
+                }
+
+                columnButton(icon: store.showGrid ? "grid.circle.fill" : "grid", tint: .white) {
+                    withAnimation(.snappy) { store.showGrid.toggle() }
+                    Haptics.soft()
                 }
             }
-            .padding(.bottom, 18)
+            .padding(8)
+            .glassColumn()
+            .position(
+                x: 34,
+                y: (geo.size.height - 90) * 0.5
+            )
+        }
+        .ignoresSafeArea(edges: .bottom)
+        .allowsHitTesting(true)
+    }
+
+    private func columnButton(icon: String, tint: Color, action: @escaping () -> Void) -> some View {
+        Button {
+            action()
+        } label: {
+            Image(systemName: icon)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 46, height: 46)
+                .glassCircle(tint: tint.opacity(0.12))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: Toast
+
+    private func toastView(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .glassCapsule(tint: .white.opacity(0.12))
+            .padding(.top, 44)
+            .transition(.move(edge: .top).combined(with: .opacity))
+    }
+
+    private func flash(_ text: String) {
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { toast = text }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+            withAnimation(.easeOut(duration: 0.25)) { toast = nil }
         }
     }
 }
@@ -195,7 +227,6 @@ struct GlassPanelView: View {
     let panel: GlassPanel
     let canvas: CGSize
     let selected: Bool
-    let editMode: Bool
     let snap: Bool
 
     var onChange: (GlassPanel) -> Void
@@ -203,10 +234,10 @@ struct GlassPanelView: View {
     var onEdit: () -> Void
 
     @State private var startPanel: GlassPanel?
-    @State private var startSize: CGSize?
 
     private var width: CGFloat { max(80, CGFloat(panel.width) * canvas.width) }
     private var height: CGFloat { max(56, CGFloat(panel.height) * canvas.height) }
+
     private var radius: CGFloat {
         switch panel.shape {
         case .circle: return min(width, height) / 2
@@ -218,6 +249,7 @@ struct GlassPanelView: View {
     var body: some View {
         ZStack {
             glassBody
+
             if panel.showLabel {
                 Text(panel.label)
                     .font(.system(size: CGFloat(panel.fontSize), weight: .semibold, design: .rounded))
@@ -229,22 +261,27 @@ struct GlassPanelView: View {
                     .allowsHitTesting(false)
             }
 
-            if selected && editMode {
+            if selected {
                 selectionChrome
             }
         }
         .frame(width: width, height: height)
         .position(x: CGFloat(panel.x) * canvas.width, y: CGFloat(panel.y) * canvas.height)
-        .onTapGesture {
-            onSelect()
-            Haptics.soft()
-        }
-        .onLongPressGesture {
-            onSelect()
-            onEdit()
-            Haptics.rigid()
-        }
-        .gesture(editMode ? moveGesture : nil)
+        .contentShape(Rectangle())
+        .gesture(dragGesture)
+        .simultaneousGesture(
+            TapGesture(count: 1).onEnded {
+                onSelect()
+                Haptics.soft()
+            }
+        )
+        .simultaneousGesture(
+            LongPressGesture(minimumDuration: 0.45).onEnded { _ in
+                onSelect()
+                onEdit()
+                Haptics.rigid()
+            }
+        )
     }
 
     private var glassBody: some View {
@@ -263,31 +300,38 @@ struct GlassPanelView: View {
                     )
             }
             .shadow(color: .black.opacity(0.35), radius: 16, y: 8)
+            .allowsHitTesting(false)
     }
 
     private var selectionChrome: some View {
         ZStack(alignment: .bottomTrailing) {
             RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .strokeBorder(.cyan.opacity(0.9), style: StrokeStyle(lineWidth: 1.4, dash: [6, 4]))
+                .strokeBorder(.cyan.opacity(0.95), style: StrokeStyle(lineWidth: 1.4, dash: [6, 4]))
                 .allowsHitTesting(false)
 
             Circle()
                 .fill(.cyan)
-                .frame(width: 18, height: 18)
+                .frame(width: 20, height: 20)
                 .overlay {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
                         .font(.system(size: 8, weight: .bold))
                         .foregroundStyle(.black)
                 }
-                .offset(x: 9, y: 9)
+                .offset(x: 10, y: 10)
                 .gesture(resizeGesture)
         }
     }
 
-    private var moveGesture: some Gesture {
-        DragGesture(minimumDistance: 2)
+    // Dragging always moves the panel. The drag gesture must come *after*
+    // taps/long press and hit-test the whole frame, otherwise the glass
+    // layer swallows touches.
+    private var dragGesture: some Gesture {
+        DragGesture(minimumDistance: 1, coordinateSpace: .local)
             .onChanged { value in
-                if startPanel == nil { startPanel = panel; onSelect() }
+                if startPanel == nil {
+                    startPanel = panel
+                    onSelect()
+                }
                 guard var updated = startPanel else { return }
                 var nx = updated.x + Double(value.translation.width / max(canvas.width, 1))
                 var ny = updated.y + Double(value.translation.height / max(canvas.height, 1))
@@ -306,18 +350,16 @@ struct GlassPanelView: View {
     }
 
     private var resizeGesture: some Gesture {
-        DragGesture(minimumDistance: 1)
+        DragGesture(minimumDistance: 1, coordinateSpace: .global)
             .onChanged { value in
-                if startSize == nil { startSize = CGSize(width: width, height: height); onSelect() }
-                guard let base = startSize, var updated = startPanel ?? panel as GlassPanel? else { return }
-                let newWidth = base.width + value.translation.width
-                let newHeight = base.height + value.translation.height
+                guard var updated = panel as GlassPanel? else { return }
+                let newWidth = width + value.translation.width
+                let newHeight = height + value.translation.height
                 updated.width = Double(min(max(newWidth, 80), canvas.width * 0.95) / canvas.width)
                 updated.height = Double(min(max(newHeight, 56), canvas.height * 0.95) / canvas.height)
                 onChange(updated)
             }
             .onEnded { _ in
-                startSize = nil
                 Haptics.soft()
             }
     }
@@ -333,9 +375,7 @@ struct RealGlass: ViewModifier {
         if #available(iOS 26.0, *) {
             content
                 .glassEffect(
-                    panel.interactive
-                        ? Glass.regular.tint(tintColor).interactive(true)
-                        : Glass.regular.tint(tintColor),
+                    Glass.regular.tint(tintColor),
                     in: RoundedRectangle(cornerRadius: radius, style: .continuous)
                 )
         } else {
@@ -383,7 +423,6 @@ struct PanelInspector: View {
                 }
 
                 Section("Материал") {
-                    Toggle("Реагирует на касание", isOn: $panel.interactive)
                     slider("Тонировка", value: $panel.tintAmount, range: 0...1)
                     slider("Оттенок", value: $panel.tintHue, range: 0...1)
                 }
@@ -467,9 +506,18 @@ extension View {
     @ViewBuilder
     func glassCapsule(tint: Color = .white.opacity(0.1)) -> some View {
         if #available(iOS 26.0, *) {
-            self.glassEffect(.regular.tint(tint).interactive(), in: .capsule)
+            self.glassEffect(.regular.tint(tint), in: .capsule)
         } else {
             self.background(.ultraThinMaterial, in: Capsule())
+        }
+    }
+
+    @ViewBuilder
+    func glassColumn() -> some View {
+        if #available(iOS 26.0, *) {
+            self.glassEffect(.regular, in: .rect(cornerRadius: 26))
+        } else {
+            self.background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
         }
     }
 }
