@@ -21,12 +21,16 @@ struct RefractionPane: View {
         let originX = panelCenter.x - width / 2
         let originY = panelCenter.y - height / 2
 
-        Image(uiImage: image)
-            .resizable()
-            .scaledToFill()
-            .frame(width: canvasSize.width, height: canvasSize.height)
-            .offset(x: -originX, y: -originY)
-            .frame(width: width, height: height, alignment: .topLeading)
+        Color.clear
+            .frame(width: width, height: height)
+            .overlay {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: canvasSize.width, height: canvasSize.height)
+                    .offset(x: -originX, y: -originY)
+                    .frame(width: width, height: height, alignment: .topLeading)
+            }
             .clipped()
             .distortionEffect(
                 ShaderLibrary.refract(
