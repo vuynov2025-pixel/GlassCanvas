@@ -290,41 +290,23 @@ struct GlassPanelView: View {
     @ViewBuilder
     private var glassContent: some View {
         if let background {
-            // Baked lens slice: the photo is warped once on the CPU and cached,
-            // so the effect survives unsigned builds with no Metal runtime.
-            Color.clear
-                .frame(width: width, height: height)
-                .overlay {
-                    if let lens {
-                        Image(uiImage: lens)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: width, height: height)
-                    } else {
-                        Image(uiImage: background)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: canvas.width, height: canvas.height)
-                            .offset(x: -(center.x - width / 2), y: -(center.y - height / 2))
-                            .frame(width: width, height: height, alignment: .topLeading)
-                    }
-                }
-                .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-                .overlay { GlassChrome(radius: radius, tint: tintColor, edgeGlow: 0.6 + panel.refraction) }
-                .task(id: "\(Int(width))-\(Int(height))-\(Int(refractionX100))-\(Int(panel.softness * 100))-\(panel.tintAmount * 100)") {
-                    let size = CGSize(width: width, height: height)
-                    let r = self.radius
-                    let refr = panel.refraction
-                    let soft = panel.softness
-                    let imageRef = background
-                    lens = await Task.detached(priority: .userInitiated) {
-                        LensBaker.shared.lens(for: imageRef, size: size, radius: r, refraction: refr, softness: soft)
-                    }.value
-                }
-                .allowsHitTesting(false)
+            // Lens is cropped first, then warped on the CPU: cheap enough that
+            // dragging and resizing stay smooth.
+            RefractionPane(
+                image: background,
+                canvasSize: canvas,
+                panelCenter: center,
+                width: width,
+                height: height,
+                radius: radius,
+                refraction: panel.refraction,
+                softness: panel.softness
+            )
+            .overlay {
+                GlassChrome(radius: radius, tint: tintColor, edgeGlow: 0.6 + panel.refraction)
+            }
+            .allowsHitTesting(false)
         } else {
-            // No photo: fall back to the system glass material.
             RoundedRectangle(cornerRadius: radius, style: .continuous)
                 .fill(.clear)
                 .modifier(RealGlass(tint: tintColor, radius: radius))
@@ -332,7 +314,6 @@ struct GlassPanelView: View {
                 .allowsHitTesting(false)
         }
     }
-
     private var selectionChrome: some View {
         ZStack(alignment: .bottomTrailing) {
             RoundedRectangle(cornerRadius: radius, style: .continuous)

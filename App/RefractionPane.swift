@@ -97,27 +97,43 @@ struct RefractionPane: View {
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         .task(id: sliceKey) {
             let slice = await Task.detached(priority: .userInitiated) {
-                RefractionPane.crop(image: image, canvas: canvasSize, center: panelCenter, size: CGSize(width: width, height: height))
+                RefractionPane.crop(
+                    image: image,
+                    canvas: canvasSize,
+                    center: panelCenter,
+                    size: CGSize(width: width, height: height)
+                )
             }.value
             sourceSlice = slice
             guard let slice, let cg = slice.cgImage else { return }
             let refr = refraction
             let soft = softness
-            let index = Self.sliceHash(width: width, height: height, center: panelCenter)
+            let index = CGFloat(sliceKey.hashValue)
             baked = await Task.detached(priority: .userInitiated) {
                 LensBaker.shared.lens(slice: cg, index: index, refraction: refr, softness: soft)
             }.value
         }
     }
 
-    private var sliceKey: String {
-        "\(Int(width))-\(Int(height))-\(Int(panelCenter.x))-\(Int(panelCenter.y))-\(Int(refraction * 100))-\(Int(softness * 100))"
+    struct SliceKey: Equatable {
+        let w: Int
+        let h: Int
+        let x: Int
+        let y: Int
+        let r: Int
+        let s: Int
     }
 
-    private static func sliceHash(width: CGFloat, height: CGFloat, center: CGPoint) -> CGFloat {
-        CGFloat(Int(width) &* 31 &+ Int(height) &* 17 &+ Int(center.x) &* 7 &+ Int(center.y))
+    private var sliceKey: SliceKey {
+        SliceKey(
+            w: Int(width.rounded()),
+            h: Int(height.rounded()),
+            x: Int(panelCenter.x.rounded()),
+            y: Int(panelCenter.y.rounded()),
+            r: Int((refraction * 100).rounded()),
+            s: Int((softness * 100).rounded())
+        )
     }
-
     static func crop(image: UIImage, canvas: CGSize, center: CGPoint, size: CGSize) -> UIImage? {
         guard canvas.width > 1, canvas.height > 1, size.width > 1, size.height > 1,
               let cg = image.cgImage else { return nil }
