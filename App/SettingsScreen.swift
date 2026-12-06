@@ -13,27 +13,9 @@ struct SettingsScreen: View {
             ScrollView {
                 VStack(spacing: 16) {
                     PhotosPicker(selection: $picker, matching: .images, photoLibrary: .shared()) {
-                        HStack(spacing: 14) {
-                            Image(systemName: "photo.stack")
-                                .font(.system(size: 20, weight: .semibold))
-                                .foregroundStyle(.cyan)
-                                .frame(width: 46, height: 46)
-                                .glassCircle(tint: .cyan.opacity(0.2))
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Фон из галереи")
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .foregroundStyle(.white)
-                                Text(store.background == nil ? "Фото не выбрано" : "Фото установлено")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.white.opacity(0.55))
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundStyle(.white.opacity(0.3))
-                        }
-                        .padding(14)
-                        .glassCard()
+                        PhotoPickerRow(hasPhoto: store.background != nil)
+                            .padding(14)
+                            .glassCard()
                     }
                     .buttonStyle(.plain)
 
@@ -208,6 +190,35 @@ extension View {
             self.glassEffect(.regular.tint(tint), in: .rect(cornerRadius: 22))
         } else {
             self.background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+    }
+}
+
+struct PhotoPickerRow: View {
+    let hasPhoto: Bool
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: "photo.stack")
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(.cyan)
+                .frame(width: 46, height: 46)
+                .glassCircle(tint: .cyan.opacity(0.2))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Фон из галереи")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                Text(hasPhoto ? "Фото установлено" : "Фото не выбрано")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.55))
+            }
+
+            Spacer()
+
+            Image(systemName: "chevron.right")
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(.white.opacity(0.3))
         }
     }
 }
