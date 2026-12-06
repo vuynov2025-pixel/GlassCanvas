@@ -289,30 +289,23 @@ struct GlassPanelView: View {
 
     @ViewBuilder
     private var glassContent: some View {
-        if let background {
-            // Lens is cropped first, then warped on the CPU: cheap enough that
-            // dragging and resizing stay smooth.
-            RefractionPane(
-                image: background,
-                canvasSize: canvas,
-                panelCenter: center,
-                width: width,
-                height: height,
-                radius: radius,
-                refraction: panel.refraction,
-                softness: panel.softness
-            )
+        // Real system Liquid Glass. No hand-made fake: on iOS 26 the panel is
+        // an actual glass material that refracts what is behind it.
+        RoundedRectangle(cornerRadius: radius, style: .continuous)
+            .fill(.clear)
+            .modifier(RealGlass(panel: panel, radius: radius, tint: tintColor))
             .overlay {
-                GlassChrome(radius: radius, tint: tintColor, edgeGlow: 0.6 + panel.refraction)
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [.white.opacity(0.55), .white.opacity(0.06), .white.opacity(0.3)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.9
+                    )
             }
             .allowsHitTesting(false)
-        } else {
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(.clear)
-                .modifier(RealGlass(tint: tintColor, radius: radius))
-                .overlay { GlassChrome(radius: radius, tint: tintColor) }
-                .allowsHitTesting(false)
-        }
     }
     private var selectionChrome: some View {
         ZStack(alignment: .bottomTrailing) {
@@ -386,14 +379,25 @@ struct GlassPanelView: View {
 // MARK: - System glass fallback
 
 struct RealGlass: ViewModifier {
-    let tint: Color
+    let panel: GlassPanel
     let radius: CGFloat
+    let tint: Color
 
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
-            content.glassEffect(.regular.tint(tint), in: .rect(cornerRadius: radius))
+            content.glassEffect(
+                panel.interactive
+                    ? Glass.regular.tint(tint).interactive(true)
+                    : Glass.regular.tint(tint),
+                in: .rect(cornerRadius: radius)
+            )
         } else {
-            content.background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+            content
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .fill(tint.opacity(0.5))
+                }
         }
     }
 }
