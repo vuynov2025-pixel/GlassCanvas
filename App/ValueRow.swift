@@ -62,11 +62,9 @@ struct ValueRow: View {
                 .scaleEffect(0.85)
             }
 
-            Slider(value: $value, in: range) { _ in
-                text = String(format: format, value)
-            } onEditingChanged: { active in
+            Slider(value: $value, in: range, onEditingChanged: { active in
                 if !active { text = String(format: format, value) }
-            }
+            })
             .tint(.cyan)
         }
         .padding(.vertical, 2)
