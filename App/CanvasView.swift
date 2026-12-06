@@ -9,31 +9,28 @@ struct CanvasView: View {
     @State private var showInspector = false
     @State private var toast: String?
     @State private var picker: PhotosPickerItem?
+    @State private var pickerPresented = false
+    @State private var canvasSize: CGSize = .zero
 
     var body: some View {
-        ZStack {
-            backgroundLayer
-            panelsLayer
-            floatingColumn
-        }
-        .overlay(alignment: .top) {
-            topTitle
-        }
-        .overlay(alignment: .top) {
-            if let toast {
-                toastView(toast)
+        GeometryReader { geo in
+            ZStack {
+                backgroundLayer
+                panelsLayer(size: geo.size)
+                floatingColumn
             }
+            .onAppear { canvasSize = geo.size }
+            .onChange(of: geo.size) { canvasSize = $0 }
         }
+        .overlay(alignment: .top) { topTitle }
+        .overlay(alignment: .top) { toastView }
         .sheet(isPresented: $showInspector) {
             if let id = store.selectedPanel, let binding = store.binding(for: id) {
                 PanelInspector(panel: binding, store: store, onClose: { showInspector = false })
                     .presentationDetents([.medium, .large])
             }
         }
-        .photosPicker(isPresented: Binding(
-            get: { pickerPresented },
-            set: { if !$0 { pickerPresented = false } }
-        ), selection: $picker)
+        .photosPicker(isPresented: $pickerPresented, selection: $picker)
         .onChange(of: picker) { item in
             guard let item else { return }
             Task {
@@ -49,8 +46,6 @@ struct CanvasView: View {
             }
         }
     }
-
-    @State private var pickerPresented = false
 
     // MARK: Background
 
@@ -77,7 +72,7 @@ struct CanvasView: View {
                         Image(systemName: "photo.on.rectangle.angled")
                             .font(.system(size: 34))
                             .foregroundStyle(.white.opacity(0.5))
-                        Text("Добавьте фото кнопкой внизу слева")
+                        Text("Добавьте фото кнопкой слева")
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(.white.opacity(0.55))
                     }
@@ -93,28 +88,28 @@ struct CanvasView: View {
 
     // MARK: Panels
 
-    private var panelsLayer: some View {
-        GeometryReader { geo in
-            ZStack {
-                ForEach(store.panels) { panel in
-                    GlassPanelView(
-                        panel: panel,
-                        canvas: geo.size,
-                        selected: store.selectedPanel == panel.id,
-                        snap: store.snapToCenter
-                    ) { updated in
-                        if let binding = store.binding(for: panel.id) {
-                            binding.wrappedValue = updated
-                        }
-                    } onSelect: {
-                        store.selectedPanel = panel.id
-                    } onEdit: {
-                        store.selectedPanel = panel.id
-                        showInspector = true
+    private func panelsLayer(size: CGSize) -> some View {
+        ZStack {
+            ForEach(store.panels) { panel in
+                GlassPanelView(
+                    panel: panel,
+                    canvas: size,
+                    selected: store.selectedPanel == panel.id,
+                    snap: store.snapToCenter,
+                    background: store.background
+                ) { updated in
+                    if let binding = store.binding(for: panel.id) {
+                        binding.wrappedValue = updated
                     }
+                } onSelect: {
+                    store.selectedPanel = panel.id
+                } onEdit: {
+                    store.selectedPanel = panel.id
+                    showInspector = true
                 }
             }
         }
+        .frame(width: size.width, height: size.height)
     }
 
     // MARK: Title
@@ -155,9 +150,7 @@ struct CanvasView: View {
                         showInspector = true
                     }
                     columnButton(icon: "square.on.square", tint: .purple) {
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                            store.duplicate(id)
-                        }
+                        store.duplicate(id)
                         Haptics.soft()
                         flash("Дублировано")
                     }
@@ -177,19 +170,13 @@ struct CanvasView: View {
             }
             .padding(8)
             .glassColumn()
-            .position(
-                x: 34,
-                y: (geo.size.height - 90) * 0.5
-            )
+            .position(x: 34, y: (geo.size.height - 110) * 0.5)
         }
         .ignoresSafeArea(edges: .bottom)
-        .allowsHitTesting(true)
     }
 
     private func columnButton(icon: String, tint: Color, action: @escaping () -> Void) -> some View {
-        Button {
-            action()
-        } label: {
+        Button(action: action) {
             Image(systemName: icon)
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(tint)
@@ -200,17 +187,18 @@ struct CanvasView: View {
         .buttonStyle(.plain)
     }
 
-    // MARK: Toast
-
-    private func toastView(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .glassCapsule(tint: .white.opacity(0.12))
-            .padding(.top, 44)
-            .transition(.move(edge: .top).combined(with: .opacity))
+    @ViewBuilder
+    private var toastView: some View {
+        if let toast {
+            Text(toast)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .glassCapsule(tint: .white.opacity(0.12))
+                .padding(.top, 44)
+                .transition(.move(edge: .top).combined(with: .opacity))
+        }
     }
 
     private func flash(_ text: String) {
@@ -228,15 +216,20 @@ struct GlassPanelView: View {
     let canvas: CGSize
     let selected: Bool
     let snap: Bool
+    let background: UIImage?
 
     var onChange: (GlassPanel) -> Void
     var onSelect: () -> Void
     var onEdit: () -> Void
 
     @State private var startPanel: GlassPanel?
+    @State private var startSize: CGSize?
 
     private var width: CGFloat { max(80, CGFloat(panel.width) * canvas.width) }
     private var height: CGFloat { max(56, CGFloat(panel.height) * canvas.height) }
+    private var center: CGPoint {
+        CGPoint(x: CGFloat(panel.x) * canvas.width, y: CGFloat(panel.y) * canvas.height)
+    }
 
     private var radius: CGFloat {
         switch panel.shape {
@@ -246,15 +239,21 @@ struct GlassPanelView: View {
         }
     }
 
+    private var tintColor: Color {
+        guard panel.tintAmount > 0.01 else { return .clear }
+        return Color(hue: panel.tintHue, saturation: 0.65, brightness: 1)
+            .opacity(panel.tintAmount * 0.5)
+    }
+
     var body: some View {
         ZStack {
-            glassBody
+            glassContent
 
             if panel.showLabel {
                 Text(panel.label)
                     .font(.system(size: CGFloat(panel.fontSize), weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.95))
-                    .shadow(color: .black.opacity(0.35), radius: 4)
+                    .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.45), radius: 5)
                     .padding(.horizontal, 10)
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
@@ -266,7 +265,7 @@ struct GlassPanelView: View {
             }
         }
         .frame(width: width, height: height)
-        .position(x: CGFloat(panel.x) * canvas.width, y: CGFloat(panel.y) * canvas.height)
+        .position(center)
         .contentShape(Rectangle())
         .gesture(dragGesture)
         .simultaneousGesture(
@@ -282,25 +281,33 @@ struct GlassPanelView: View {
                 Haptics.rigid()
             }
         )
+        .shadow(color: .black.opacity(0.32), radius: 16, y: 8)
     }
 
-    private var glassBody: some View {
-        RoundedRectangle(cornerRadius: radius, style: .continuous)
-            .fill(.clear)
-            .modifier(RealGlass(panel: panel, radius: radius))
-            .overlay {
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [.white.opacity(0.45), .white.opacity(0.05)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 0.8
-                    )
-            }
-            .shadow(color: .black.opacity(0.35), radius: 16, y: 8)
+    @ViewBuilder
+    private var glassContent: some View {
+        if let background, #available(iOS 18.0, *) {
+            // Real lens: the photo under the panel is displaced, not blurred.
+            RefractionPane(
+                image: background,
+                canvasSize: canvas,
+                panelCenter: center,
+                width: width,
+                height: height,
+                radius: radius,
+                strength: 0.35 + panel.tintAmount * 0.25
+            )
+            .overlay { GlassChrome(radius: radius, tint: tintColor) }
+            .compositingGroup()
             .allowsHitTesting(false)
+        } else {
+            // No photo: fall back to the system glass material.
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .fill(.clear)
+                .modifier(RealGlass(tint: tintColor, radius: radius))
+                .overlay { GlassChrome(radius: radius, tint: tintColor) }
+                .allowsHitTesting(false)
+        }
     }
 
     private var selectionChrome: some View {
@@ -322,9 +329,6 @@ struct GlassPanelView: View {
         }
     }
 
-    // Dragging always moves the panel. The drag gesture must come *after*
-    // taps/long press and hit-test the whole frame, otherwise the glass
-    // layer swallows touches.
     private var dragGesture: some Gesture {
         DragGesture(minimumDistance: 1, coordinateSpace: .local)
             .onChanged { value in
@@ -349,49 +353,44 @@ struct GlassPanelView: View {
             }
     }
 
+    /// Resize is delta-based: the size captured when the finger lands plus the
+    /// raw translation. A short drag therefore moves the edge by that distance
+    /// only — it no longer compounds on every frame.
     private var resizeGesture: some Gesture {
         DragGesture(minimumDistance: 1, coordinateSpace: .global)
             .onChanged { value in
-                guard var updated = panel as GlassPanel? else { return }
-                let newWidth = width + value.translation.width
-                let newHeight = height + value.translation.height
-                updated.width = Double(min(max(newWidth, 80), canvas.width * 0.95) / canvas.width)
-                updated.height = Double(min(max(newHeight, 56), canvas.height * 0.95) / canvas.height)
+                if startSize == nil {
+                    startSize = CGSize(width: width, height: height)
+                    startPanel = panel
+                    onSelect()
+                }
+                guard let base = startSize, var updated = startPanel else { return }
+                let newWidth = min(max(base.width + value.translation.width, 80), canvas.width * 0.95)
+                let newHeight = min(max(base.height + value.translation.height, 56), canvas.height * 0.95)
+                updated.width = Double(newWidth / canvas.width)
+                updated.height = Double(newHeight / canvas.height)
                 onChange(updated)
             }
             .onEnded { _ in
+                startSize = nil
+                startPanel = nil
                 Haptics.soft()
             }
     }
 }
 
-// MARK: - Real system glass
+// MARK: - System glass fallback
 
 struct RealGlass: ViewModifier {
-    let panel: GlassPanel
+    let tint: Color
     let radius: CGFloat
 
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
-            content
-                .glassEffect(
-                    Glass.regular.tint(tintColor),
-                    in: RoundedRectangle(cornerRadius: radius, style: .continuous)
-                )
+            content.glassEffect(.regular.tint(tint), in: .rect(cornerRadius: radius))
         } else {
-            content
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: radius, style: .continuous)
-                        .fill(tintColor)
-                }
+            content.background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
         }
-    }
-
-    private var tintColor: Color {
-        guard panel.tintAmount > 0.01 else { return .clear }
-        return Color(hue: panel.tintHue, saturation: 0.65, brightness: 1)
-            .opacity(panel.tintAmount * 0.5)
     }
 }
 
@@ -422,8 +421,8 @@ struct PanelInspector: View {
                     slider("По вертикали", value: $panel.y, range: 0.05...0.95)
                 }
 
-                Section("Материал") {
-                    slider("Тонировка", value: $panel.tintAmount, range: 0...1)
+                Section("Стекло") {
+                    slider("Сила преломления", value: $panel.tintAmount, range: 0...1)
                     slider("Оттенок", value: $panel.tintHue, range: 0...1)
                 }
 
@@ -434,9 +433,7 @@ struct PanelInspector: View {
                 }
 
                 Section {
-                    Button("Дублировать панель") {
-                        store.duplicate(panel.id)
-                    }
+                    Button("Дублировать панель") { store.duplicate(panel.id) }
                     Button("Удалить панель", role: .destructive) {
                         store.remove(panel.id)
                         onClose()
